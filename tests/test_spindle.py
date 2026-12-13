@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from spindle_lidar import api, codec, fit  # noqa: E402
+from spindle_lidar import api, codec, fit, readers  # noqa: E402
 from synthetic import (kitti_like_sweep, two_lidar_sweep, write_kitti_bin, write_pcd,  # noqa: E402
                        write_pcd_with_time)
 
@@ -233,6 +233,27 @@ def test_fit_decimal_time(synthetic, tmp_path):
     check_rules(sweep['points'], decoded['points'], BOUND)
     time = np.asarray(decoded['extra']['time']) * new['extra']['time']['unit']
     assert np.abs(time - np.load(str(folder / '000001.npy'))['time']).max() < 1e-12
+
+
+def test_firing_longer_than_the_lasers(tmp_path):
+    """ A firing with more points than lasers has no laser for some points: an error, not random laser indices. """
+    def firing(azimuth, count):
+        el = np.radians(np.linspace(10, -10, count))
+        return np.c_[20 * np.cos(el) * np.cos(azimuth), 20 * np.cos(el) * np.sin(azimuth), 20 * np.sin(el)]
+    xyz = np.vstack([firing(0.1, 4), firing(0.2, 5), firing(0.3, 4)])
+    cloud = np.zeros(len(xyz), dtype=[('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('i', '<f4')])
+    cloud['x'], cloud['y'], cloud['z'], cloud['i'] = xyz[:, 0], xyz[:, 1], xyz[:, 2], 5
+    np.save(str(tmp_path / 'a.npy'), cloud)
+    reader = {'format': 'npy', 'root': str(tmp_path), 'folders': [''], 'extension': '.npy',
+              'fields': {'x': 'x', 'y': 'y', 'z': 'z', 'intensity': 'i'}, 'laser_index': 'firing_order',
+              'firing_split': 'elevation_jump', 'firing_jump_deg': 1.0,
+              'laser_model': {'elevation': list(np.linspace(10, -10, 4)), 'height': [0.0] * 4, 'azimuth': [0.0] * 4}}
+    with pytest.raises(ValueError, match='a firing has 5 points'):
+        readers.read_generic(reader, str(tmp_path / 'a.npy'))
+    # The same file with a model of five lasers is fine, and every point gets a laser of the model.
+    reader['laser_model'] = {'elevation': list(np.linspace(10, -10, 5)), 'height': [0.0] * 5, 'azimuth': [0.0] * 5}
+    lasers = readers.read_generic(reader, str(tmp_path / 'a.npy'))['points'][:, 4]
+    assert lasers.min() >= 0 and lasers.max() <= 4
 
 
 def test_errors(synthetic, tmp_path):
