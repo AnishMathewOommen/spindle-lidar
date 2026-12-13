@@ -41,6 +41,8 @@ def rings_by_turns(xyz: np.ndarray, jump: float = 0.1) -> np.ndarray:
     :param jump: The smallest jump back of the azimuth, in turns, that starts a new laser.
     :return: <np.float32: N>. The laser index.
     """
+    if len(xyz) == 0:
+        return np.zeros(0, dtype=np.float32)
     az = np.unwrap(np.arctan2(xyz[:, 1].astype(np.float64), xyz[:, 0]))
     turn = np.sign(np.median(np.diff(az))) * (az - az[0]) / (2 * np.pi)
     starts = np.r_[0, np.flatnonzero(np.diff(turn) < -jump) + 1]
@@ -75,9 +77,13 @@ def rings_by_elevation(xyz: np.ndarray, width: float = 0.05) -> np.ndarray:
     :param width: The width of a bin of the histogram, in degrees.
     :return: <np.float32: N>. The laser index (the rank of the peak, from the lowest elevation up).
     """
+    if len(xyz) == 0:
+        return np.zeros(0, dtype=np.float32)
     el = np.degrees(np.arctan2(xyz[:, 2], np.hypot(xyz[:, 0], xyz[:, 1])))
     edges = np.arange(el.min() - width, el.max() + 2 * width, width)
     h = np.convolve(np.histogram(el, bins=edges)[0], np.ones(3) / 3, mode='same')
     peaks = np.flatnonzero((h[1:-1] > h[:-2]) & (h[1:-1] >= h[2:]) & (h[1:-1] > 0.002 * len(el))) + 1
+    if len(peaks) == 0:                  # Too few points for a histogram with a peak: one laser.
+        return np.zeros(len(el), dtype=np.float32)
     centres = (edges[peaks] + edges[peaks + 1]) / 2
     return np.argmin(np.abs(el[:, None] - centres[None, :]), axis=1).astype(np.float32)

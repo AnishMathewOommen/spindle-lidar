@@ -42,6 +42,8 @@ configuration <name> of the whole file (the section 'parts').
 import argparse
 import json
 import os
+import re
+import sys
 from typing import Optional
 
 import numpy as np
@@ -647,7 +649,8 @@ def setup(inputs: list, name: str, out_dir: str = '.', dataset: str = '') -> lis
     :param dataset: The name of the dataset (for information).
     :return: The paths written.
     """
-    from . import describe
+    from . import api, describe
+    api.check_name(name)             # Before the fit: the name goes into every file that the configuration codes.
     found = describe.inspect(inputs, name)
     written = []
     os.makedirs(out_dir, exist_ok=True)
@@ -667,6 +670,23 @@ def setup(inputs: list, name: str, out_dir: str = '.', dataset: str = '') -> lis
     return written
 
 
+def default_name(first_input: str) -> str:
+    """
+    The name of a configuration that has none: the last folder of the first input without wildcards (the folder of a
+    file, the current folder for '.' or a file name alone), in characters that a name may have.
+    :param first_input: A folder, file or glob pattern of the sweeps.
+    :return: The name.
+    """
+    folder = first_input
+    while any(c in folder for c in '*?['):
+        folder = os.path.dirname(folder)
+    folder = os.path.abspath(folder)
+    if os.path.isfile(folder):
+        folder = os.path.dirname(folder)
+    name = re.sub(r'[^A-Za-z0-9_.-]+', '_', os.path.basename(folder).lower()).strip('._')
+    return name or 'my_lidar'
+
+
 def main() -> None:
     """ Make the configuration of a new lidar, or fit a configuration file again (see the module docstring). """
     parser = argparse.ArgumentParser(description='Make the configuration of a lidar for Spindle.')
@@ -679,19 +699,21 @@ def main() -> None:
     args = parser.parse_args()
     if not args.inputs:
         parser.error('give the folders, files or glob patterns of the sweeps')
+    try:
+        run(args)
+    except (ValueError, FileNotFoundError) as e:
+        sys.exit('Error: {}'.format(e))
+
+
+def run(args) -> None:
+    """ The work of main(), for the arguments of its parser. """
     if len(args.inputs) == 1 and args.inputs[0].endswith('.json'):
         with open(args.inputs[0]) as f:
             seed = json.load(f)
         config = fit(seed)
         out = args.out or args.inputs[0]
     else:
-        name = args.name
-        if not name:
-            # The last folder of the first input without wildcards.
-            folder = args.inputs[0]
-            while any(c in folder for c in '*?['):
-                folder = os.path.dirname(folder)
-            name = os.path.basename(os.path.normpath(folder)).lower() or 'my_lidar'
+        name = args.name or default_name(args.inputs[0])
         for path in setup(args.inputs, name, args.out or '.', args.dataset):
             print('Wrote {} ({} bytes)'.format(path, os.path.getsize(path)))
         return

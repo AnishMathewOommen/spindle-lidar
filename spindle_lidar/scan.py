@@ -47,7 +47,7 @@ import numpy as np
 from numba import njit
 
 from .packing import pack
-from .entropy import (INT_SIZE, PROB_INIT, dec_bit, dec_init, dec_int, decode_ints_ctx, enc_bit,
+from .entropy import (INT_SIZE, MAX_EXP, PROB_INIT, dec_bit, dec_init, dec_int, decode_ints_ctx, enc_bit,
                                           enc_finish, enc_init, enc_int, encode_ints_ctx)
 from .packing import decode_ints, encode_ints
 from .direction import (ANGLE_RES, FIRING_RES, MARGIN, DirectionModel, angle_steps, fit_origins,
@@ -63,6 +63,21 @@ RANGE_CONTEXTS = 256
 INTENSITY_CONTEXTS = 512
 LEARNING_SHIFT = 9
 RADIAL_SHARE = 0.85          # The share of the range in the error budget, see split_budget().
+
+
+def check_range_steps(qr: np.ndarray, step: float) -> None:
+    """
+    The integer coder of the ranges has contexts for numbers of up to MAX_EXP bits (entropy.py). A bound that is tiny
+    against the range makes the quantized ranges, and the residuals between them, larger: the compiled coder would then
+    write beyond its tables (and end the process) instead of failing.
+    :param qr: <np.int64: ...>. The quantized ranges.
+    :param step: The quantization step of the range in meters (2 * b_r).
+    :raises ValueError: If a residual of ranges can need more than MAX_EXP bits.
+    """
+    if qr.size and 2 * int(qr.max()) >= 1 << MAX_EXP:
+        raise ValueError('The bound is too small for the range of the sweep: a range of {:.1f} m has {} steps of '
+                         '{:.2g} m, more than the {} that the range coder takes'.format(
+                             float(qr.max()) * step, int(qr.max()), step, (1 << MAX_EXP) // 2))
 LASER_LAYOUT_KEY = 1e7       # The order key of a laser in the laser by laser layout: rank x this + firing.
 MIN_RHO = 0.985              # The encoder uses 16 intensity levels where 8 give a smaller rank correlation.
 
@@ -935,6 +950,7 @@ class ScanCoder:
         qr = np.round(r / (2 * b_r)).astype(np.int64)
         if not setup.placeholders:
             qr = np.where(present, np.maximum(qr, 1), 0)
+        check_range_steps(qr, 2 * b_r)
         valid = qr > 0
         r_hat = qr * 2 * b_r
 
