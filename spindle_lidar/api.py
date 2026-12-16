@@ -40,6 +40,18 @@ def lidars() -> List[str]:
     return sorted(f[:-5] for f in os.listdir(spindle.CONFIG_DIR) if f.endswith('.json'))
 
 
+def check_name(name: str) -> None:
+    """
+    The name of a configuration is written into every Spindle file (one length byte, then ASCII) and into the name of
+    the configuration file.
+    :param name: The name.
+    :raises ValueError: If it is empty, longer than 255 characters, not ASCII, or has a path separator.
+    """
+    if not name or len(name) > 255 or not name.isascii() or '/' in name or '\\' in name:
+        raise ValueError('The name of a configuration must be 1 to 255 ASCII characters without / or \\, not '
+                         '{!r}'.format(name if len(name) <= 40 else name[:40] + '...'))
+
+
 def load_config(name: str) -> spindle.LidarConfig:
     """
     Load a configuration.
@@ -107,12 +119,17 @@ def encode(config: spindle.LidarConfig, sweep: dict, bound: float = 0.02) -> byt
     :param bound: The largest error of every point in meters.
     :return: The file, as bytes.
     """
-    if not bound > 0:
-        raise ValueError('The bound must be positive, not {}'.format(bound))
+    if not 0 < bound < float('inf'):
+        raise ValueError('The bound must be a positive, finite number of meters, not {}'.format(bound))
     if sweep.get('config', config.name) != config.name:
         # KITScenes: one folder holds sweeps of two lidars, and the reader tells them apart.
         raise ValueError('{} is a sweep of the lidar of {}, not of {}'.format(sweep.get('name', 'This'),
                                                                           sweep['config'], config.name))
+    check_name(config.name)
+    shape = np.shape(sweep['points'])
+    if len(shape) != 2 or shape[1] < 5:
+        raise ValueError('The points of a sweep are an array with a row per point and the columns x, y, z, intensity '
+                         'and laser, not an array of shape {}'.format(shape))
     poses = sweep.get('lidars')
     payload = spindle.SpindleCodec(config, bound, poses).encode(sweep['points'], sweep.get('column'),
                                                                sweep.get('extra'))
@@ -139,14 +156,20 @@ def decode(data: bytes, config: Optional[Union[str, spindle.LidarConfig]] = None
         raise ValueError('A blob of the 123D adapter: decode it with py123d_codec.load_sweep()')
     if data[:4] != MAGIC:
         raise ValueError('Not a Spindle file')
+    if len(data) < 6:
+        raise ValueError('The Spindle file is cut off')
     version, size = struct.unpack('<BB', data[4:6])
     if version != VERSION:
         raise ValueError('Spindle file version {} is not supported'.format(version))
     name = data[6:6 + size].decode('ascii')
     i = 6 + size
+    if len(data) < i + 9:
+        raise ValueError('The Spindle file is cut off')
     bound = struct.unpack('<d', data[i:i + 8])[0]
     count = data[i + 8]
     i += 9
+    if len(data) < i + 96 * count:
+        raise ValueError('The Spindle file is cut off')
     poses = []
     for _ in range(count):
         values = np.frombuffer(data[i:i + 96], dtype=np.float64)
@@ -157,7 +180,10 @@ def decode(data: bytes, config: Optional[Union[str, spindle.LidarConfig]] = None
     elif isinstance(config, str):
         config = load_config(config)
     codec = spindle.SpindleCodec(config, bound, poses or None)
-    points = codec.decode(data[i:])
+    try:
+        points = codec.decode(data[i:])
+    except (IndexError, struct.error) as e:
+        raise ValueError('The Spindle file is cut off or damaged ({}: {})'.format(type(e).__name__, e)) from None
     if config.get('grid', {}).get('source') == 'placeholders':
         points = spindle.from_grid(points)       # nuScenes: drop the placeholders of the grid.
     return {'points': points, 'extra': codec.last_extra, 'lidar': name, 'bound': bound}
