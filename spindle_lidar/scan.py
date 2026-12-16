@@ -63,6 +63,8 @@ RANGE_CONTEXTS = 256
 INTENSITY_CONTEXTS = 512
 LEARNING_SHIFT = 9
 RADIAL_SHARE = 0.85          # The share of the range in the error budget, see split_budget().
+LASER_LAYOUT_KEY = 1e7       # The order key of a laser in the laser by laser layout: rank x this + firing.
+MIN_RHO = 0.985              # The encoder uses 16 intensity levels where 8 give a smaller rank correlation.
 
 
 def check_range_steps(qr: np.ndarray, step: float) -> None:
@@ -78,8 +80,6 @@ def check_range_steps(qr: np.ndarray, step: float) -> None:
         raise ValueError('The bound is too small for the range of the sweep: a range of {:.1f} m has {} steps of '
                          '{:.2g} m, more than the {} that the range coder takes'.format(
                              float(qr.max()) * step, int(qr.max()), step, (1 << MAX_EXP) // 2))
-LASER_LAYOUT_KEY = 1e7       # The order key of a laser in the laser by laser layout: rank x this + firing.
-MIN_RHO = 0.985              # The encoder uses 16 intensity levels where 8 give a smaller rank correlation.
 
 
 def spearman(a: np.ndarray, b: np.ndarray) -> float:

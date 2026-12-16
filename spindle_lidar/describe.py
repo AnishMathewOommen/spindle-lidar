@@ -177,9 +177,10 @@ def find_files(inputs: List[str]) -> dict:
     :return: {'root', 'folders' or 'numbered', 'extension', 'container', 'one_per_folder', 'converter'}.
     """
     for x in inputs:
-        if not glob.glob(x):
+        if not glob.glob(x) and not os.path.exists(x):
             raise ValueError('No file or folder {}'.format(x))
-    paths = [p for x in inputs for p in sorted(glob.glob(x))]
+    # A path with [ ] in its name is a pattern to glob, so a path that exists is also taken as it is.
+    paths = [p for x in inputs for p in (sorted(glob.glob(x)) or [x])]
     candidates = []
     for p in paths:
         if os.path.isdir(p):

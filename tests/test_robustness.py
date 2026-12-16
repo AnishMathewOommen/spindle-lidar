@@ -142,6 +142,11 @@ def test_fit_files_by_bare_name(config_and_sweep, tmp_path, monkeypatch):
     assert found['root'] == '.' and found['extension'] == '.bin'
     with pytest.raises(ValueError, match='No file or folder'):
         describe.find_files(['missing.bin'])
+    # A folder with [ ] in its name exists, although glob reads it as a pattern.
+    folder = tmp_path / 'run[1]'
+    folder.mkdir()
+    write_kitti_bin(kitti_like_sweep(config['intensity']['histogram'], firings=100, seed=0), str(folder / '0.bin'))
+    assert describe.find_files([str(folder / '0.bin')])['extension'] == '.bin'
 
 
 def test_configuration_name():
