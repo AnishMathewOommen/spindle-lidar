@@ -219,11 +219,17 @@ def encode_cloud(cloud, config: spindle.LidarConfig, bound: float = 0.02) -> byt
         return _pack(config, len(original), [
             ('dropped', zstd.compress(np.arange(len(original), dtype='<u4').tobytes())),
             ('records', zstd.compress(original.tobytes()))])
-    kept = np.sort(sweep['index'])
-    dropped = np.setdiff1d(np.arange(len(original)), kept)
     # Decoded point k is the point where[k] of the cloud.
-    order = sweep.get('order', np.arange(len(kept)))
+    order = sweep.get('order', np.arange(len(sweep['index'])))
     where = sweep['index'][order]
+    if config.get('grid', {}).get('source') == 'placeholders':
+        # A grid with placeholders (nuScenes): the decoder leaves out the cells without a return, so these points are
+        # kept as they were, like the points that the codec does not take.
+        if config.get('extra'):
+            raise ValueError('A configuration with placeholders and extra channels is not supported for point clouds')
+        where = where[spindle.real_cells(np.asarray(sweep['points'], dtype=np.float32))]
+    kept = np.sort(where)
+    dropped = np.setdiff1d(np.arange(len(original)), kept)
     data = api.encode(config, sweep, bound)
     sections = [('spindle', data)]
     if len(dropped):

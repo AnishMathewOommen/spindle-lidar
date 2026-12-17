@@ -12,6 +12,7 @@ import types
 
 import numpy as np
 import pytest
+import zstandard
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spindle_lidar import api, fit, pointcloud2  # noqa: E402
@@ -281,3 +282,37 @@ def test_bag(tmp_path, kind):
         with pytest.raises(SystemExit, match='Error:'):
             bags.main(arguments)
     assert not list(tmp_path.glob('*.partial')) and not (tmp_path / 'x').exists()
+
+
+def test_nuscenes_placeholders(tmp_path):
+    """ Real nuScenes clouds, if SPINDLE_DATA_NUSCENES_HDL32E is set: a grid whose cells without a return are
+    placeholders at the lidar, which the decoder leaves out. They must come back exactly. """
+    root = os.environ.get('SPINDLE_DATA_NUSCENES_HDL32E')
+    if not root:
+        pytest.skip('Set SPINDLE_DATA_NUSCENES_HDL32E to the folder of nuScenes')
+    record = np.dtype([('x', '<f4'), ('y', '<f4'), ('z', '<f4'), ('intensity', '<f4'), ('ring', '<u2')])
+    fields = [('x', 0, 7), ('y', 4, 7), ('z', 8, 7), ('intensity', 12, 7), ('ring', 16, 4)]
+
+    def load(path: str) -> np.ndarray:
+        raw = np.fromfile(path, dtype=np.float32).reshape(-1, 5)
+        out = np.zeros(len(raw), record)
+        for i, name in enumerate(record.names):
+            out[name] = raw[:, i]
+        return out
+
+    files = api.list_sweeps(api.load_config('nuscenes_hdl32e'), root)
+    config = fit_config(tmp_path, 'nuscenes', [load(f) for f in files[:8]])
+    assert config['grid']['source'] == 'placeholders'
+    original = load(files[-1])
+    message = types.SimpleNamespace(
+        fields=[types.SimpleNamespace(name=n, offset=o, datatype=d, count=1) for n, o, d in fields],
+        point_step=record.itemsize, row_step=original.nbytes, width=len(original), height=1, is_bigendian=False,
+        data=original.tobytes(), is_dense=True)
+    blob, data = round_trip(message, config)
+    decoded = np.frombuffer(data, record)
+    error = np.sqrt(sum((decoded[n].astype(np.float64) - original[n]) ** 2 for n in 'xyz'))
+    assert error.max() <= BOUND
+    np.testing.assert_array_equal(decoded['ring'], original['ring'])
+    dropped = np.frombuffer(zstandard.ZstdDecompressor().decompress(pointcloud2.unpack(blob)[1]['dropped']), '<u4')
+    assert len(dropped) > 0
+    assert decoded[dropped].tobytes() == original[dropped].tobytes()       # The placeholders, byte for byte.

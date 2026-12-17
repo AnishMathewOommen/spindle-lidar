@@ -73,7 +73,7 @@ class Encoder(Node):
     def encode(self, cloud: PointCloud2) -> None:
         try:
             blob = pointcloud2.encode_cloud(cloud, self.config, self.bound)
-        except ValueError as e:
+        except Exception as e:      # A cloud that cannot be coded must not stop the node.
             self.get_logger().error('A cloud is not coded: {}'.format(e), throttle_duration_sec=5.0)
             return
         message = CompressedPointCloud2(format=pointcloud2.FORMAT, **{n: getattr(cloud, n) for n in LAYOUT})

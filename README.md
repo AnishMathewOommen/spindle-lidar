@@ -9,6 +9,7 @@
   <a href="https://github.com/nightrome/spindle-lidar/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue.svg" alt="License"></a>
   <img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python 3.10+">
   <a href="#123d"><img src="https://img.shields.io/badge/123D-supported-2a78d6.svg" alt="123D"></a>
+  <a href="#ros"><img src="https://img.shields.io/badge/ROS_1_%7C_ROS_2-supported-22314e.svg" alt="ROS"></a>
 </p>
 
 <p align="center">
@@ -31,6 +32,8 @@ Spindle compresses the point clouds of spinning lidars, such as the lidars of nu
 You choose an error bound, 2 cm by default, and every decoded point lies within this distance of the original point.
 All points are kept in their original order, with their laser index, intensity and all other channels.
 A decoded sweep can therefore replace the original data, and labels that refer to points by their index stay valid.
+Spindle also works with [ROS](#ros): it compresses the lidar topic of ROS 1 and ROS 2 bags without a ROS
+installation, and two ROS 2 nodes compress and decompress a live point cloud stream.
 
 On nuScenes the lidar data takes 6.3 GB instead of 199 GB, and a sweep decodes in 2 ms on one CPU core.
 For the geometry Spindle needs 20% fewer bits than PACE, the published codec with the fewest bits, and 33% fewer than
@@ -220,8 +223,9 @@ into the encoder.
 The decoder takes the configuration from `<topic>/spindle/config`, which the encoder and compressed bags publish. So
 `ros2 bag play drive_small` with the decoder running gives the clouds again.
 
-Decoding takes about 10 ms. The encoder checks every cloud before it sends it, which takes about 0.2 s for a cloud of
-21,000 to 62,000 points on a laptop, so at 10 Hz it codes only a part of the clouds. In the first minute after the
+On one core of a laptop, a nuScenes cloud (35,000 points) takes about 50 ms to code, with the check of every cloud
+before it is sent, and 5 ms to decode. So the encoder keeps up with a lidar at 10 Hz. Larger clouds take longer, and
+clouds that arrive while the encoder is still busy are dropped. In the first minute after the
 installation, while the codec compiles, both nodes lose the clouds that arrive. The nodes subscribe reliably where the
 publisher allows it, as a large cloud that a driver publishes best effort can get lost before it reaches the encoder.
 There are no live nodes for ROS 1, as Spindle needs Python 3.10 or newer: decompress a bag to play it there.
