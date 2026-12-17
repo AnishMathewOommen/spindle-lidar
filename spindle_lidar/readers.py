@@ -490,6 +490,7 @@ def _read(reader: dict, sweep: str) -> Optional[dict]:
             model = reader['laser_model']
             num_lasers = len(model['elevation'])
             index, firing, lens = unique_firings(pts, num_lasers)
+            check_firings(sweep, lens, num_lasers)
             copy = index + np.repeat(lens, lens)
             ring = np.empty(len(pts))
             column = np.empty(len(pts), dtype=np.int64)
@@ -790,6 +791,17 @@ def repeated_blocks(points, max_len):
         b += 1
         i += 2 * found
     return starts[:b], lens[:b], n
+
+
+def check_firings(path: str, lens: np.ndarray, num_lasers: int) -> None:
+    """
+    assign_lasers() gives every point of a firing its own laser: a firing with more points than the lasers of the model
+    (two firings that no jump of the elevation separates, for example) is not a firing of this lidar.
+    :raises ValueError: If a firing has more points than there are lasers.
+    """
+    if len(lens) and lens.max() > num_lasers:
+        raise ValueError('{}: a firing has {} points, the laser model has {} lasers'.format(
+            path, lens.max(), num_lasers))
 
 
 @njit(cache=True)
@@ -1160,6 +1172,8 @@ def read_generic(reader: dict, sweep: str, fields: Optional[dict] = None) -> Opt
         model = reader['laser_model']
         num_lasers = len(model['elevation'])
         _, first, firing, lens = generic_firings(reader, pts, num_lasers)
+        if how == 'firing_order':
+            check_firings(path, lens, num_lasers)
         ring = np.empty(len(pts))
         column = np.empty(len(pts), dtype=np.int64)
         both = [first] if len(first) == len(pts) else [first, first + np.repeat(lens, lens)]
@@ -1278,8 +1292,7 @@ def read_once(reader: dict, sweep: str) -> Optional[dict]:
         raise ValueError('{}: an intensity is not in the table intensity_values'.format(path))
     _, firing, lens = split_firings(pts[:, :3], reader.get('firing_jump_deg', 1.0))
     model = reader['laser_model']
-    if lens.max() > len(model['elevation']):
-        raise ValueError('{}: a firing has {} points'.format(path, lens.max()))
+    check_firings(path, lens, len(model['elevation']))
     ring = assign_lasers(pts[:, :3].astype(np.float64), np.r_[0, np.cumsum(lens)[:-1]].astype(np.int64),
                          lens.astype(np.int64), np.array(model['elevation']), np.array(model['height']),
                          np.array(model['azimuth']), float(reader.get('azimuth_weight', 0.1)))

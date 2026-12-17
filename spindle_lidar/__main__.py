@@ -49,7 +49,8 @@ def _encode(args) -> None:
     with open(out, 'wb') as f:
         f.write(data)
     count = len(sweep.get('original', sweep['points']))
-    print('Wrote {}: {} points, {} bytes, {:.2f} bits per point'.format(out, count, len(data), 8 * len(data) / count))
+    rate = ', {:.2f} bits per point'.format(8 * len(data) / count) if count else ''
+    print('Wrote {}: {} points, {} bytes{}'.format(out, count, len(data), rate))
 
 
 def _decode(args) -> None:
@@ -69,7 +70,7 @@ def _plot(args) -> None:
     data = api.encode(config, sweep, args.bound)
     decoded = api.decode(data)['points']
     original = sweep.get('original', sweep['points'])
-    plot_sweep(original, decoded, args.bound, 8 * len(data) / len(original), config.name, args.out)
+    plot_sweep(original, decoded, args.bound, 8 * len(data) / max(len(original), 1), config.name, args.out)
     if args.out:
         print('Wrote {}'.format(args.out))
 

@@ -103,9 +103,10 @@ def split_array(a: np.ndarray, name: str) -> Dict[str, np.ndarray]:
 def read_pcd(path: str) -> Tuple[Dict[str, np.ndarray], dict]:
     """
     Every field of a PCD file (ascii, binary or binary_compressed), as stored. A field with COUNT k > 1 gives the fields
-    <name>0 to <name>k-1.
+    <name>0 to <name>k-1. The padding fields that PCL writes, named '_', are in the file but not returned.
     :param path: The file.
     :return: ({field: <N> values}, the header as metadata).
+    :raises ValueError: If the file holds fewer points than its header says.
     """
     with open(path, 'rb') as f:
         data = f.read()
@@ -123,23 +124,34 @@ def read_pcd(path: str) -> Tuple[Dict[str, np.ndarray], dict]:
     names, dtypes = [], []
     for name, t, s, c in zip(fields, types, sizes, counts):
         for k in range(c):
-            names.append(name if c == 1 else '{}{}'.format(name, k))
+            # Padding is in the layout of the points, and there may be several '_' in one file.
+            names.append(None if name == '_' else name if c == 1 else '{}{}'.format(name, k))
             dtypes.append(np.dtype({'F': 'f', 'U': 'u', 'I': 'i'}[t] + str(s)))
+    stored = ['_pad{}'.format(i) if name is None else name for i, name in enumerate(names)]
     meta = {'pcd_' + line.split()[0].lower(): ' '.join(line.split()[1:]) for line in header
             if line and not line.startswith('#')}
     if kind == 'ascii':
-        rows = np.loadtxt(body.decode().splitlines(), ndmin=2)[:n]
-        return {name: rows[:, i].astype(dt) for i, (name, dt) in enumerate(zip(names, dtypes))}, meta
+        lines = body.decode().splitlines()
+        rows = np.loadtxt(lines, ndmin=2)[:n] if n else np.zeros((0, len(names)))
+        if len(rows) < n:
+            raise ValueError('{}: the header says {} points, the file has {}'.format(path, n, len(rows)))
+        return {name: rows[:, i].astype(dt) for i, (name, dt) in enumerate(zip(names, dtypes)) if name}, meta
     if kind == 'binary_compressed':
         comp, raw = np.frombuffer(body[:8], dtype=np.uint32)
         flat = lzf_decompress(body[8:8 + comp], int(raw))
+        if len(flat) < n * sum(dt.itemsize for dt in dtypes):
+            raise ValueError('{}: the header says {} points, the data is shorter'.format(path, n))
         out, offset = {}, 0
         for name, dt in zip(names, dtypes):     # One field after the other.
-            out[name] = np.frombuffer(flat[offset:offset + n * dt.itemsize], dtype=dt)
+            if name:
+                out[name] = np.frombuffer(flat[offset:offset + n * dt.itemsize], dtype=dt)
             offset += n * dt.itemsize
         return out, meta
-    rec = np.frombuffer(body[:n * sum(dt.itemsize for dt in dtypes)], dtype=np.dtype(list(zip(names, dtypes))))
-    return {name: rec[name] for name in names}, meta
+    size = n * sum(dt.itemsize for dt in dtypes)
+    if len(body) < size:
+        raise ValueError('{}: the header says {} points, the data is shorter'.format(path, n))
+    rec = np.frombuffer(body[:size], dtype=np.dtype(list(zip(stored, dtypes))))
+    return {name: rec[name] for name in names if name}, meta
 
 
 def lzf_decompress(src: bytes, size: int) -> bytes:
@@ -168,6 +180,7 @@ def read_ply(path: str) -> Tuple[Dict[str, np.ndarray], dict]:
     'vertex' must have no list properties.
     :param path: The file.
     :return: ({field: <N> values}, {'ply_format': ..., 'ply_comments': [...]}).
+    :raises ValueError: If the file holds fewer vertices than its header says.
     """
     with open(path, 'rb') as f:
         data = f.read()
@@ -197,7 +210,11 @@ def read_ply(path: str) -> Tuple[Dict[str, np.ndarray], dict]:
         start = 0
         for name, count, props in elements:
             if name == 'vertex':
-                values = np.loadtxt(rows[start:start + count], ndmin=2)
+                chunk = rows[start:start + count]
+                values = np.loadtxt(chunk, ndmin=2) if count and len(chunk) == count else np.zeros((0, len(props)))
+                if len(values) < count:
+                    raise ValueError('{}: the header says {} vertices, the file has {}'.format(
+                        path, count, len(values)))
                 return {p: values[:, i].astype(t) for i, (p, t) in enumerate(props)}, meta
             start += count
         raise ValueError(path + ': no element vertex')
@@ -208,6 +225,8 @@ def read_ply(path: str) -> Tuple[Dict[str, np.ndarray], dict]:
             raise ValueError('{}: list properties in element {} are not supported'.format(path, name))
         dt = np.dtype([(p, order + t) for p, t in props])
         if name == 'vertex':
+            if len(body) - offset < count * dt.itemsize:
+                raise ValueError('{}: the header says {} vertices, the data is shorter'.format(path, count))
             rec = np.frombuffer(body[offset:offset + count * dt.itemsize], dtype=dt)
             return {p: rec[p] for p, t in props}, meta
         offset += count * dt.itemsize

@@ -534,6 +534,7 @@ class StreamCoder(scan.ScanCoder):
             el[present_k, present_j] = np.arctan2(v[:, 2], rxy)
             qr = np.zeros(present.shape, dtype=np.int64)
             qr[present_k, present_j] = np.maximum(np.round(r / (2 * b_r)).astype(np.int64), 1)
+        scan.check_range_steps(qr, 2 * b_r)
         valid = qr > 0
         self.last_model = fit_direction_model(az, el - self._wave(az), valid)
         model_bytes = model_to_bytes(self.last_model, setup.laser_tables)

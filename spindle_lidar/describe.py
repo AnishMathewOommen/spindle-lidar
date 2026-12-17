@@ -176,6 +176,10 @@ def find_files(inputs: List[str]) -> dict:
     :param inputs: Folders, files or glob patterns.
     :return: {'root', 'folders' or 'numbered', 'extension', 'container', 'one_per_folder', 'converter'}.
     """
+    for x in inputs:
+        if not glob.glob(x) and not os.path.exists(x):
+            raise ValueError('No file or folder {}'.format(x))
+    # A path with [ ] in its name is a pattern to glob, so a path that exists is also taken as it is.
     paths = [p for x in inputs for p in (sorted(glob.glob(x)) or [x])]
     candidates = []
     for p in paths:
@@ -184,7 +188,9 @@ def find_files(inputs: List[str]) -> dict:
                 candidates.append((p, pattern, ext, g))
         else:
             ext = '.pcd.bin' if p.endswith('.pcd.bin') else os.path.splitext(p)[1].lower()
-            candidates.append((os.path.dirname(p), (), ext, {'files': 1, 'examples': [()], 'level_counts': {}}))
+            # A file in the current folder has no folder in its name.
+            candidates.append((os.path.dirname(p) or '.', (), ext,
+                               {'files': 1, 'examples': [()], 'level_counts': {}}))
     ok = []
     for base, pattern, ext, g in candidates:
         if ext in CONVERTERS:
